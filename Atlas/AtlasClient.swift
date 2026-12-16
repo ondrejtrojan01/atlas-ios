@@ -8,6 +8,7 @@ struct AtlasReply: Decodable {
     let komu: String?
     let cislo: String?
     let cil: String?
+    let ll: String?
     let zprava: String?
     let konec: Bool?
 }
@@ -118,6 +119,15 @@ enum AtlasClient {
     static func calendar() async throws -> [CalendarEvent] {
         let req = try request("/api/kalendar", timeout: 15)
         return try await run(req, as: CalendarResponse.self).udalosti
+    }
+
+    /// Diagnostika do logu na PC (např. jestli se Waze opravdu otevřel).
+    static func diag(_ msg: String) {
+        Task {
+            guard let q = msg.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
+                  let req = try? request("/api/diag?m=\(q)", timeout: 10) else { return }
+            _ = try? await URLSession.shared.data(for: req)
+        }
     }
 
     static func ping() async -> Bool {

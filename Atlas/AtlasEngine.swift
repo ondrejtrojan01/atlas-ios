@@ -333,8 +333,12 @@ final class AtlasEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
             }
         case "navigace":
             let q = (r.cil ?? "").addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-            if let w = URL(string: "waze://?q=\(q)&navigate=yes"), UIApplication.shared.canOpenURL(w) {
+            // se souřadnicemi Waze rovnou jede, s textem jen ukáže výsledky hledání
+            let wazeStr = (r.ll?.isEmpty == false) ? "waze://?ll=\(r.ll!)&navigate=yes" : "waze://?q=\(q)&navigate=yes"
+            if let w = URL(string: wazeStr), UIApplication.shared.canOpenURL(w) {
                 url = w
+            } else if let ll = r.ll, !ll.isEmpty {
+                url = URL(string: "maps://?daddr=\(ll)")
             } else {
                 url = URL(string: "maps://?daddr=\(q)")
             }
@@ -342,13 +346,25 @@ final class AtlasEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
             break
         }
         if let url {
+            let state = UIApplication.shared.applicationState
+            AtlasClient.diag("akce \(akce): carplay=\(CarPlaySceneDelegate.carScene != nil) stav=\(state.rawValue) url=\(url.absoluteString)")
             if akce == "navigace", let car = CarPlaySceneDelegate.carScene {
                 car.open(url, options: nil) { ok in      // Waze v CarPlay
-                    if !ok { Task { @MainActor in UIApplication.shared.open(url) } }
+                    AtlasClient.diag("carplay open \(ok ? "OK" : "SELHALO")")
+                    if !ok {
+                        Task { @MainActor in
+                            UIApplication.shared.open(url) { ok2 in
+                                AtlasClient.diag("telefon open \(ok2 ? "OK" : "SELHALO")")
+                                if !ok2 { Reminders.notifyAction(url: url, title: "Navigace",
+                                                                 body: "Ťukni a Waze vyrazí: \(r.cil ?? "")") }
+                            }
+                        }
+                    }
                 }
             } else if UIApplication.shared.applicationState != .active {
                 // z pozadí (zamčený telefon) iOS jinou appku otevřít nedovolí -> upozornění, ťukneš a jede
                 UIApplication.shared.open(url) { ok in
+                    AtlasClient.diag("telefon open z pozadí \(ok ? "OK" : "SELHALO")")
                     if !ok { Reminders.notifyAction(url: url, title: akce == "navigace" ? "Navigace" : "Atlas",
                                                     body: akce == "navigace" ? "Ťukni a Waze vyrazí: \(r.cil ?? "")"
                                                                              : "Ťukni a pokračuj: \(r.komu ?? "")") }
