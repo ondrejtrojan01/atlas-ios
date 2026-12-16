@@ -1,8 +1,7 @@
 name: TestFlight
 
+# Sestavuje Codemagic (codemagic.yaml). Tohle je jen ruční záloha, když by Codemagic nešel.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 jobs:
