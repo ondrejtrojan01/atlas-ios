@@ -90,10 +90,15 @@ final class AtlasEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
-    private func activateSession() throws {
+    private static let baseOptions: AVAudioSession.CategoryOptions =
+        [.mixWithOthers, .defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP]
+
+    /// Hudba ze Spotify apod. hraje dál; Atlas ji ztlumí jen když sám mluví.
+    private func activateSession(duck: Bool = false) throws {
         let s = AVAudioSession.sharedInstance()
-        try s.setCategory(.playAndRecord, mode: .voiceChat,
-                          options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP])
+        var opts = Self.baseOptions
+        if duck { opts.insert(.duckOthers) }
+        try s.setCategory(.playAndRecord, mode: .voiceChat, options: opts)
         try s.setActive(true)
     }
 
@@ -106,6 +111,7 @@ final class AtlasEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private func bargeIn() {
         player?.stop()
         player = nil
+        unduck()
         pending = nil
         if !mic.isRunning { try? mic.start() }
         mic.setMode(.listen)
@@ -175,6 +181,7 @@ final class AtlasEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
             let p = try AVAudioPlayer(data: data)
             p.delegate = self
             player = p
+            try? activateSession(duck: true)     // ztlumit hudbu, dokud mluví
             phase = .speaking
             if !mic.isRunning { try? mic.start() }
             mic.setMode(.barge)                 // dá se mu skočit do řeči
@@ -191,8 +198,13 @@ final class AtlasEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
+    private func unduck() {
+        try? activateSession(duck: false)
+    }
+
     private func finished() {
         player = nil
+        unduck()
         let r = pending
         pending = nil
         if let r, r.akce == "kamera" {

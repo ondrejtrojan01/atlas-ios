@@ -32,6 +32,9 @@ final class MicCapture {
         if engine.isRunning { return }
         let input = engine.inputNode
         try? input.setVoiceProcessingEnabled(true)            // potlačení ozvěny a hluku (jako při hovoru)
+        // Potlačení ozvěny by jinak skoro úplně ztlumilo hudbu z jiných appek – necháme ji hrát.
+        input.voiceProcessingOtherAudioDuckingConfiguration =
+            AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
         let fmt = input.outputFormat(forBus: 0)
         guard fmt.sampleRate > 0, fmt.channelCount > 0 else {
             throw NSError(domain: "Atlas", code: 1, userInfo: [NSLocalizedDescriptionKey: "mikrofon není k dispozici"])
