@@ -13,132 +13,357 @@ struct RootView: View {
 }
 
 struct MainTabs: View {
+    init() {
+        let a = UITabBarAppearance()
+        a.configureWithDefaultBackground()
+        a.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterialDark)
+        UITabBar.appearance().standardAppearance = a
+        UITabBar.appearance().scrollEdgeAppearance = a
+    }
+
     var body: some View {
         TabView {
-            TalkView().tabItem { Label("Atlas", systemImage: "waveform") }
+            TalkView().tabItem { Label("Atlas", systemImage: "circle.hexagongrid.fill") }
+            ProgramView().tabItem { Label("Program", systemImage: "calendar") }
             PanelView().tabItem { Label("Panel", systemImage: "square.grid.2x2") }
             SettingsView().tabItem { Label("Nastavení", systemImage: "gearshape") }
         }
     }
 }
 
-// MARK: - Mluvení
+// MARK: - Hlavní obrazovka
 
 struct TalkView: View {
     @EnvironmentObject var e: AtlasEngine
 
     var body: some View {
         ZStack {
-            Theme.bg.ignoresSafeArea()
-            VStack(spacing: 18) {
-                HStack {
-                    Text("Atlas").font(.system(size: 30, weight: .bold))
-                    Spacer()
-                    if e.continuous {
-                        Label("poslouchá", systemImage: "ear")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(Theme.accent.opacity(0.18), in: Capsule())
-                            .foregroundStyle(Theme.accent)
-                    }
-                }
-                Spacer(minLength: 0)
-                Orb(phase: e.phase, level: e.level)
-                    .frame(width: 230, height: 230)
+            Background(color: phaseColor(e.phase))
+            VStack(spacing: 0) {
+                header
+                Spacer(minLength: 8)
+                OrbView(phase: e.phase, level: e.level)
+                    .frame(width: 280, height: 280)
                     .contentShape(Circle())
                     .onTapGesture {
-                        if e.phase == .off { e.talkOnce() } else if !e.continuous { e.stop() }
+                        if e.phase == .off || e.phase == .speaking { e.talkOnce() } else if !e.continuous { e.stop() }
                     }
-                Text(status).font(.callout).foregroundStyle(Theme.muted)
-                VStack(spacing: 10) {
-                    if !e.heard.isEmpty { Bubble(text: e.heard, mine: true) }
-                    if !e.reply.isEmpty { Bubble(text: e.reply, mine: false) }
-                }
-                .animation(.easeOut(duration: 0.2), value: e.reply)
+                Text(statusText)
+                    .font(.system(.footnote, design: .rounded).weight(.semibold))
+                    .textCase(.uppercase)
+                    .tracking(1.6)
+                    .foregroundStyle(Theme.muted)
+                    .padding(.top, 4)
+                    .animation(.easeInOut, value: e.phase)
+                Spacer(minLength: 12)
+                transcript
                 if let err = e.error {
-                    Text(err).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center)
+                    Label(err, systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                        .padding(.top, 10)
+                        .onTapGesture { e.error = nil }
                 }
-                Spacer(minLength: 0)
-                Button {
-                    e.toggleContinuous()
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: e.continuous ? "stop.fill" : "ear")
-                        Text(e.continuous ? "Přestat poslouchat" : "Poslouchej pořád — stačí „Atlasi“")
-                    }
-                    .font(.body.weight(.semibold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(e.continuous ? Color.red.opacity(0.75) : Theme.accent)
+                controls
+                    .padding(.top, 18)
+                    .padding(.bottom, 8)
             }
-            .padding(20)
+            .padding(.horizontal, 20)
+        }
+        .fullScreenCover(isPresented: Binding(get: { e.cameraQuestion != nil },
+                                              set: { if !$0 && e.cameraQuestion != nil { e.cameraCancelled() } })) {
+            CameraView(onPhoto: { e.sendPhoto($0) }, onCancel: { e.cameraCancelled() })
+                .ignoresSafeArea()
         }
     }
 
-    private var status: String {
+    private var header: some View {
+        HStack(alignment: .center) {
+            Text("Atlas")
+                .font(.system(size: 30, weight: .bold, design: .rounded))
+            Spacer()
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(e.online == true ? Color.green : (e.online == false ? Color.red : Theme.muted))
+                    .frame(width: 7, height: 7)
+                Text(e.online == true ? "PC připojené" : (e.online == false ? "PC offline" : "Připojuji…"))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Theme.muted)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(.ultraThinMaterial, in: Capsule())
+        }
+        .padding(.top, 8)
+    }
+
+    @ViewBuilder private var transcript: some View {
+        if !e.heard.isEmpty || !e.reply.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                if !e.heard.isEmpty { Line(who: "Ty", text: e.heard, color: Theme.accent2) }
+                if !e.reply.isEmpty { Line(who: "Atlas", text: e.reply, color: Theme.accent) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.06)))
+            .transition(.opacity.combined(with: .move(edge: .bottom)))
+        }
+    }
+
+    private var controls: some View {
+        HStack(alignment: .top) {
+            RoundButton(icon: "camera.fill", label: "Ukázat", active: false) {
+                e.cameraQuestion = "Co to je? Když je to něco ke koupi, najdi, kde to koupím a za kolik."
+            }
+            Spacer()
+            VStack(spacing: 8) {
+                Button {
+                    if e.phase == .off { e.talkOnce() } else if e.phase == .speaking { e.talkOnce() } else { e.stop() }
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(LinearGradient(colors: [Theme.accent2, Theme.accent], startPoint: .topLeading,
+                                                 endPoint: .bottomTrailing))
+                            .shadow(color: Theme.accent.opacity(0.5), radius: 18, y: 6)
+                        Image(systemName: e.phase == .off ? "mic.fill" : (e.phase == .speaking ? "hand.raised.fill" : "stop.fill"))
+                            .font(.system(size: 28, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                    .frame(width: 78, height: 78)
+                }
+                .buttonStyle(.plain)
+                Text(e.phase == .off ? "Mluvit" : (e.phase == .speaking ? "Skočit do řeči" : "Stop"))
+                    .font(.caption2.weight(.medium)).foregroundStyle(Theme.muted)
+            }
+            Spacer()
+            RoundButton(icon: e.continuous ? "ear.fill" : "ear", label: e.continuous ? "Poslouchá" : "Poslouchat",
+                        active: e.continuous) { e.toggleContinuous() }
+        }
+        .padding(.horizontal, 12)
+    }
+
+    private var statusText: String {
         switch e.phase {
-        case .off: return "Ťukni na kouli a mluv"
-        case .listening: return e.continuous ? "Poslouchám — oslov mě „Atlasi“" : "Poslouchám…"
-        case .hearing: return "Slyším tě…"
-        case .thinking: return "Přemýšlím…"
-        case .speaking: return "Mluvím…"
+        case .off: return "Ťukni a mluv"
+        case .listening: return e.continuous ? "Poslouchám · stačí říct Atlasi" : "Poslouchám"
+        case .hearing: return "Slyším tě"
+        case .thinking: return "Přemýšlím"
+        case .speaking: return "Mluvím · skoč mi do řeči"
         }
     }
 }
 
-struct Bubble: View {
-    let text: String
-    let mine: Bool
+func phaseColor(_ p: AtlasEngine.Phase) -> Color {
+    switch p {
+    case .off: return Color(red: 0.42, green: 0.36, blue: 0.70)
+    case .listening: return Theme.accent
+    case .hearing: return Theme.accent2
+    case .thinking: return Color(red: 0.86, green: 0.36, blue: 1.0)
+    case .speaking: return Color(red: 0.78, green: 0.62, blue: 1.0)
+    }
+}
+
+struct Background: View {
+    let color: Color
     var body: some View {
-        HStack {
-            if mine { Spacer(minLength: 40) }
+        ZStack {
+            Theme.bg
+            RadialGradient(colors: [color.opacity(0.28), .clear], center: UnitPoint(x: 0.5, y: 0.33),
+                           startRadius: 10, endRadius: 420)
+                .animation(.easeInOut(duration: 0.8), value: color)
+        }
+        .ignoresSafeArea()
+    }
+}
+
+struct Line: View {
+    let who: String
+    let text: String
+    let color: Color
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(who.uppercased())
+                .font(.caption2.weight(.bold)).tracking(1.2)
+                .foregroundStyle(color)
             Text(text)
                 .font(.callout)
-                .padding(.horizontal, 14).padding(.vertical, 10)
-                .background(mine ? AnyShapeStyle(LinearGradient(colors: [Theme.accent2, Theme.accent],
-                                                               startPoint: .topLeading, endPoint: .bottomTrailing))
-                                 : AnyShapeStyle(Theme.card),
-                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .foregroundStyle(.white)
-                .lineLimit(6)
-            if !mine { Spacer(minLength: 40) }
+                .foregroundStyle(.white.opacity(0.92))
+                .lineLimit(5)
         }
     }
 }
 
-struct Orb: View {
+struct RoundButton: View {
+    let icon: String
+    let label: String
+    let active: Bool
+    let action: () -> Void
+    var body: some View {
+        VStack(spacing: 8) {
+            Button(action: action) {
+                Image(systemName: icon)
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(active ? .white : Theme.accent)
+                    .frame(width: 58, height: 58)
+                    .background(active ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.ultraThinMaterial), in: Circle())
+                    .overlay(Circle().stroke(Color.white.opacity(0.08)))
+            }
+            .buttonStyle(.plain)
+            Text(label).font(.caption2.weight(.medium)).foregroundStyle(Theme.muted)
+        }
+        .frame(width: 84)
+        .padding(.top, 10)
+    }
+}
+
+/// Živá koule: dýchá, vlní se podle hlasu, při přemýšlení víří.
+struct OrbView: View {
     let phase: AtlasEngine.Phase
     let level: Float
-    @State private var pulse = false
 
     var body: some View {
-        let live = (phase == .hearing || phase == .listening) ? CGFloat(level) : 0
-        ZStack {
-            Circle().fill(color.opacity(0.28)).blur(radius: 34)
-                .scaleEffect(pulse ? 1.18 : 0.96)
-            Circle().stroke(color.opacity(0.35), lineWidth: 2).scaleEffect(1.14 + live * 0.1)
-            Circle().stroke(color.opacity(0.18), lineWidth: 1.5).scaleEffect(1.28 + live * 0.15)
-            Circle()
-                .fill(RadialGradient(colors: [Color(white: 0.96), color, Color(red: 0.12, green: 0.08, blue: 0.3)],
-                                     center: UnitPoint(x: 0.35, y: 0.3), startRadius: 2, endRadius: 170))
-                .scaleEffect(1 + live * 0.16 + (phase == .speaking && pulse ? 0.05 : 0))
+        TimelineView(.animation) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            Canvas { ctx, size in
+                OrbView.draw(ctx: ctx, size: size, t: t, phase: phase, level: Double(level))
+            }
         }
-        .animation(.easeInOut(duration: phase == .thinking ? 0.6 : 1.6).repeatForever(autoreverses: true), value: pulse)
-        .animation(.easeOut(duration: 0.12), value: level)
-        .animation(.easeInOut(duration: 0.4), value: phase)
-        .onAppear { pulse = true }
     }
 
-    private var color: Color {
-        switch phase {
-        case .off: return Color(red: 0.45, green: 0.38, blue: 0.68)
-        case .listening: return Theme.accent
-        case .hearing: return Theme.accent2
-        case .thinking: return Color(red: 0.9, green: 0.35, blue: 1)
-        case .speaking: return Color(red: 0.82, green: 0.64, blue: 1)
+    static func draw(ctx: GraphicsContext, size: CGSize, t: Double, phase: AtlasEngine.Phase, level: Double) {
+        let color = phaseColor(phase)
+        let c = CGPoint(x: size.width / 2, y: size.height / 2)
+        let r = Double(min(size.width, size.height)) * 0.30
+        let live = (phase == .hearing || phase == .listening) ? level : 0
+        var amp = live * r * 0.22 + r * 0.015
+        if phase == .speaking { amp += r * (0.05 + 0.04 * sin(t * 6)) }
+        if phase == .thinking { amp += r * 0.05 }
+        let speed: Double = phase == .thinking ? 2.6 : (phase == .off ? 0.4 : 1.1)
+
+        let glowRect = CGRect(x: c.x - CGFloat(r * 1.7), y: c.y - CGFloat(r * 1.7),
+                              width: CGFloat(r * 3.4), height: CGFloat(r * 3.4))
+        ctx.fill(Path(ellipseIn: glowRect),
+                 with: .radialGradient(Gradient(colors: [color.opacity(0.38), color.opacity(0)]),
+                                       center: c, startRadius: 0, endRadius: CGFloat(r * 1.7)))
+
+        for i in 0..<3 {
+            let fi = Double(i)
+            var path = Path()
+            let steps = 140
+            for k in 0...steps {
+                let a = Double(k) / Double(steps) * 2 * Double.pi
+                let w1 = sin(a * 3 + t * speed * (1 + fi * 0.35) + fi * 1.7)
+                let w2 = sin(a * 5 - t * speed * 0.8 + fi)
+                let rr = r * (1.08 + fi * 0.09) + (w1 + 0.45 * w2) * amp * (1 + fi * 0.3)
+                let p = CGPoint(x: c.x + CGFloat(cos(a) * rr), y: c.y + CGFloat(sin(a) * rr))
+                if k == 0 { path.move(to: p) } else { path.addLine(to: p) }
+            }
+            path.closeSubpath()
+            ctx.stroke(path, with: .color(color.opacity(0.6 - fi * 0.17)), lineWidth: CGFloat(2.2 - fi * 0.5))
         }
+
+        let breathe = 1 + 0.015 * sin(t * 1.4) + live * 0.08
+        let cr = r * 0.95 * breathe
+        let core = CGRect(x: c.x - CGFloat(cr), y: c.y - CGFloat(cr), width: CGFloat(cr * 2), height: CGFloat(cr * 2))
+        let hl = CGPoint(x: c.x - CGFloat(cr * 0.35), y: c.y - CGFloat(cr * 0.4))
+        ctx.fill(Path(ellipseIn: core),
+                 with: .radialGradient(Gradient(colors: [Color.white.opacity(0.95), color,
+                                                         Color(red: 0.10, green: 0.06, blue: 0.26)]),
+                                       center: hl, startRadius: 1, endRadius: CGFloat(cr * 1.55)))
+    }
+}
+
+// MARK: - Program (kalendář)
+
+struct ProgramView: View {
+    @State private var events: [CalendarEvent] = []
+    @State private var loading = false
+    @State private var failed: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if events.isEmpty && !loading {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(failed ?? "Na příštích 14 dní nic v plánu.").font(.headline)
+                        Text("Řekni Atlasovi třeba: „Zapiš mi na čtvrtek v deset schůzku s Božíkem v Ohrobci.“ Ráno ti pak sám řekne, co tě čeká.")
+                            .font(.callout).foregroundStyle(Theme.muted)
+                    }
+                    .listRowBackground(Theme.card)
+                }
+                ForEach(groups) { g in
+                    Section(header: Text(dayTitle(g.id))) {
+                        ForEach(g.items) { ev in EventRow(ev: ev) }
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Theme.bg)
+            .navigationTitle("Program")
+            .refreshable { await load() }
+            .task { await load() }
+        }
+    }
+
+    private struct DayGroup: Identifiable {
+        let id: String
+        let items: [CalendarEvent]
+    }
+
+    private var groups: [DayGroup] {
+        let dict = Dictionary(grouping: events, by: { $0.datum })
+        return dict.keys.sorted().map { day in
+            DayGroup(id: day, items: (dict[day] ?? []).sorted { ($0.cas ?? "") < ($1.cas ?? "") })
+        }
+    }
+
+    private func load() async {
+        loading = true
+        defer { loading = false }
+        do {
+            events = try await AtlasClient.calendar()
+            failed = nil
+        } catch {
+            failed = error.localizedDescription
+        }
+    }
+
+    private func dayTitle(_ iso: String) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        guard let d = f.date(from: iso) else { return iso }
+        let cal = Calendar.current
+        if cal.isDateInToday(d) { return "Dnes" }
+        if cal.isDateInTomorrow(d) { return "Zítra" }
+        let out = DateFormatter()
+        out.locale = Locale(identifier: "cs_CZ")
+        out.dateFormat = "EEEE d. M."
+        return out.string(from: d).capitalized
+    }
+}
+
+struct EventRow: View {
+    let ev: CalendarEvent
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            VStack(alignment: .trailing, spacing: 2) {
+                Text((ev.cas ?? "").isEmpty ? "celý den" : (ev.cas ?? ""))
+                    .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                if let k = ev.konec, !k.isEmpty {
+                    Text(k).font(.caption).foregroundStyle(Theme.muted)
+                }
+            }
+            .frame(width: 64, alignment: .trailing)
+            RoundedRectangle(cornerRadius: 2).fill(Theme.accent).frame(width: 3)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(ev.co).font(.body.weight(.medium))
+                let meta = [ev.s_kym, ev.kde].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                if !meta.isEmpty { Text(meta).font(.footnote).foregroundStyle(Theme.muted) }
+                if let p = ev.poznamka, !p.isEmpty { Text(p).font(.footnote).foregroundStyle(Theme.muted) }
+            }
+        }
+        .padding(.vertical, 4)
+        .listRowBackground(Theme.card)
     }
 }
 
@@ -177,34 +402,46 @@ struct SetupView: View {
 
     var body: some View {
         ZStack {
-            Theme.bg.ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 18) {
-                Orb(phase: .off, level: 0).frame(width: 90, height: 90).padding(.bottom, 6)
-                Text("Připoj Atlase").font(.system(size: 28, weight: .bold))
-                Text("Na PC otevři panel Atlase → Systém → Kopírovat odkaz. Pošli si ho do iPhonu a vlož sem. Musíš mít zapnutý Tailscale.")
-                    .foregroundStyle(Theme.muted)
-                TextField("http://vesmirnastanice:8766/?k=…", text: $link)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .padding(12)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
-                HStack {
-                    Button("Vložit ze schránky") { link = UIPasteboard.general.string ?? "" }
-                        .buttonStyle(.bordered)
-                    Spacer()
-                    Button("Připojit") {
-                        if settings.apply(link: link) {
-                            msg = nil
-                        } else {
-                            msg = "Tohle nevypadá jako odkaz z panelu (chybí ?k=klíč)."
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
+            Background(color: Theme.accent)
+            VStack(spacing: 22) {
+                Spacer()
+                OrbView(phase: .off, level: 0).frame(width: 170, height: 170)
+                VStack(spacing: 8) {
+                    Text("Atlas").font(.system(size: 34, weight: .bold, design: .rounded))
+                    Text("Propoj appku se svým PC")
+                        .foregroundStyle(Theme.muted)
                 }
-                if let msg { Text(msg).font(.footnote).foregroundStyle(.red) }
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Na PC otevři panel Atlase → Systém → Kopírovat odkaz a pošli si ho sem. V iPhonu musí běžet Tailscale.")
+                        .font(.footnote).foregroundStyle(Theme.muted)
+                    TextField("http://vesmirnastanice:8766/?k=…", text: $link)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.callout.monospaced())
+                        .padding(14)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                    HStack {
+                        Button {
+                            link = UIPasteboard.general.string ?? ""
+                        } label: {
+                            Label("Vložit", systemImage: "doc.on.clipboard")
+                        }
+                        .buttonStyle(.bordered)
+                        Spacer()
+                        Button {
+                            msg = settings.apply(link: link) ? nil : "Tohle nevypadá jako odkaz z panelu (chybí ?k=klíč)."
+                        } label: {
+                            Text("Připojit").frame(width: 120)
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    if let msg { Text(msg).font(.footnote).foregroundStyle(.orange) }
+                }
+                .padding(18)
+                .background(Theme.card.opacity(0.7), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                 Spacer()
             }
-            .padding(24)
+            .padding(22)
         }
     }
 }
@@ -220,7 +457,7 @@ struct SettingsView: View {
                     LabeledContent("Adresa", value: settings.baseURL)
                     Button("Otestovat spojení") {
                         ping = "Zkouším…"
-                        Task { ping = await AtlasClient.ping() ? "PC odpovídá ✅" : "PC neodpovídá. Je zapnuté a máš Tailscale?" }
+                        Task { ping = await AtlasClient.ping() ? "PC odpovídá" : "PC neodpovídá. Je zapnuté a máš Tailscale?" }
                     }
                     if let ping { Text(ping).foregroundStyle(Theme.muted) }
                     Button("Připojit znovu (jiný odkaz)", role: .destructive) { settings.token = "" }
@@ -228,10 +465,16 @@ struct SettingsView: View {
                 Section("Jak Atlase pouštět") {
                     Text("Tlačítko Akce nebo dvojí ťuknutí na záda: Nastavení → Tlačítko Akce / Zpřístupnění → Klepnutí na zadní stranu → zkratka „Poslouchej v Atlasu“.")
                     Text("V autě: ťukni na Atlase v CarPlay. Poslouchá, dokud neřekneš „konec jízdy“.")
+                    Text("Do řeči mu můžeš kdykoli skočit – stačí začít mluvit.")
                 }
                 .font(.callout)
                 .foregroundStyle(Theme.muted)
+                Section("O aplikaci") {
+                    LabeledContent("Verze", value: "\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] ?? "") (\(Bundle.main.infoDictionary?["CFBundleVersion"] ?? ""))")
+                }
             }
+            .scrollContentBackground(.hidden)
+            .background(Theme.bg)
             .navigationTitle("Nastavení")
         }
     }

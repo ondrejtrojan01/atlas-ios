@@ -1,7 +1,8 @@
 import AVFoundation
 import UIKit
 
-/// Mozek appky: poslouchá, posílá větu Atlasovi na PC, přehraje odpověď a provede akci (volat, navigace, SMS).
+/// Mozek appky: poslouchá, posílá větu Atlasovi na PC, přehraje odpověď a provede akci
+/// (volat, navigace, SMS, kamera). Do Atlasovy řeči se dá kdykoli skočit.
 @MainActor
 final class AtlasEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
     static let shared = AtlasEngine()
@@ -14,11 +15,14 @@ final class AtlasEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var heard = ""
     @Published var reply = ""
     @Published var error: String?
+    @Published var cameraQuestion: String?          // != nil -> otevřít kameru
+    @Published private(set) var online: Bool?
     var onPhase: ((Phase) -> Void)?
 
     private let mic = MicCapture()
     private var player: AVAudioPlayer?
     private var pending: AtlasReply?
+    private var pingTask: Task<Void, Never>?
 
     override init() {
         super.init()
@@ -27,16 +31,17 @@ final class AtlasEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
             guard let self, self.phase == .listening else { return }
             self.phase = .hearing
         }
+        mic.onBargeIn = { [weak self] in self?.bargeIn() }
         mic.onUtterance = { [weak self] samples in
             Task { await self?.send(samples) }
         }
         NotificationCenter.default.addObserver(self, selector: #selector(interrupted(_:)),
                                                name: AVAudioSession.interruptionNotification, object: nil)
+        startPing()
     }
 
     // MARK: - ovládání
 
-    /// Režim "poslouchej pořád": reaguje na "Atlasi", vydrží i se zamčeným telefonem a v CarPlay.
     func startContinuous() {
         continuous = true
         begin()
@@ -49,17 +54,18 @@ final class AtlasEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     func toggleContinuous() { continuous ? stopContinuous() : startContinuous() }
 
-    /// Jedna otázka (ťuknutí na kouli).
     func talkOnce() {
+        if phase == .speaking { bargeIn(); return }
         continuous = false
         begin()
     }
 
     func stop() {
-        mic.setListening(false)
+        mic.setMode(.off)
         mic.stop()
         player?.stop()
         player = nil
+        pending = nil
         phase = .off
         level = 0
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -74,10 +80,7 @@ final class AtlasEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 return
             }
             do {
-                let s = AVAudioSession.sharedInstance()
-                try s.setCategory(.playAndRecord, mode: .default,
-                                  options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP])
-                try s.setActive(true)
+                try activateSession()
                 try mic.start()
                 listen()
             } catch {
@@ -87,9 +90,26 @@ final class AtlasEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
+    private func activateSession() throws {
+        let s = AVAudioSession.sharedInstance()
+        try s.setCategory(.playAndRecord, mode: .voiceChat,
+                          options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP])
+        try s.setActive(true)
+    }
+
     private func listen() {
-        mic.setListening(true)
+        mic.setMode(.listen)
         phase = .listening
+    }
+
+    /// Ondra skočil Atlasovi do řeči: utnout a poslouchat.
+    private func bargeIn() {
+        player?.stop()
+        player = nil
+        pending = nil
+        if !mic.isRunning { try? mic.start() }
+        mic.setMode(.listen)
+        phase = .hearing
     }
 
     // MARK: - rozhovor
@@ -98,23 +118,55 @@ final class AtlasEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
         phase = .thinking
         do {
             let r = try await AtlasClient.send(wav: MicCapture.wav(samples), mode: continuous ? "jizda" : "normal")
+            online = true
             if let h = r.slysel, !h.isEmpty { heard = h }
-            pending = r
-            if let t = r.odpoved, !t.isEmpty { reply = t }
-            if let a = r.audio, let data = Data(base64Encoded: a), !data.isEmpty {
-                play(data)
-            } else {
-                finished()
-            }
+            respond(r)
         } catch {
-            self.error = error.localizedDescription
-            pending = nil
-            if continuous {
+            fail(error)
+        }
+    }
+
+    func sendPhoto(_ jpeg: Data) {
+        let question = cameraQuestion ?? "Co to je?"
+        cameraQuestion = nil
+        phase = .thinking
+        Task {
+            do {
+                let r = try await AtlasClient.photo(jpeg: jpeg, question: question)
+                heard = "Fotka: " + question
+                respond(r)
+            } catch {
+                fail(error)
+            }
+        }
+    }
+
+    func cameraCancelled() {
+        cameraQuestion = nil
+        if continuous { listen() } else { stop() }
+    }
+
+    private func respond(_ r: AtlasReply) {
+        pending = r
+        if let t = r.odpoved, !t.isEmpty { reply = t }
+        if let a = r.audio, let data = Data(base64Encoded: a), !data.isEmpty {
+            play(data)
+        } else {
+            finished()
+        }
+    }
+
+    private func fail(_ error: Error) {
+        self.error = error.localizedDescription
+        if let e = error as? AtlasError, case .offline = e { online = false }
+        pending = nil
+        if continuous {
+            Task {
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
                 if continuous { listen() }
-            } else {
-                stop()
             }
+        } else {
+            stop()
         }
     }
 
@@ -124,6 +176,8 @@ final class AtlasEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
             p.delegate = self
             player = p
             phase = .speaking
+            if !mic.isRunning { try? mic.start() }
+            mic.setMode(.barge)                 // dá se mu skočit do řeči
             p.play()
         } catch {
             finished()
@@ -131,13 +185,23 @@ final class AtlasEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        Task { @MainActor in self.finished() }
+        Task { @MainActor in
+            guard self.player === player else { return }
+            self.finished()
+        }
     }
 
     private func finished() {
         player = nil
         let r = pending
         pending = nil
+        if let r, r.akce == "kamera" {
+            mic.setMode(.off)
+            phase = .off
+            let z = r.zprava ?? ""
+            cameraQuestion = z.isEmpty ? heard : z
+            return
+        }
         if let r { perform(r) }
         let calling = r?.akce == "volat"
         let ended = (r?.konec ?? false) && r?.akce != "navigace"
@@ -185,6 +249,20 @@ final class AtlasEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
         return digits.filter(\.isNumber).count >= 9 ? digits : nil
     }
 
+    // MARK: - spojení s PC
+
+    private func startPing() {
+        pingTask = Task { [weak self] in
+            while !Task.isCancelled {
+                if Settings.shared.configured {
+                    let ok = await AtlasClient.ping()
+                    self?.online = ok
+                }
+                try? await Task.sleep(nanoseconds: 20_000_000_000)
+            }
+        }
+    }
+
     // MARK: - přerušení (hovor, Siri)
 
     @objc nonisolated private func interrupted(_ note: Notification) {
@@ -192,7 +270,7 @@ final class AtlasEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
               let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
         Task { @MainActor in
             if type == .ended, self.continuous {
-                try? AVAudioSession.sharedInstance().setActive(true)
+                try? self.activateSession()
                 try? self.mic.start()
                 self.listen()
             }

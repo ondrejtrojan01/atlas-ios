@@ -1,13 +1,16 @@
 import AVFoundation
 
-/// Mikrofon + jednoduchá detekce řeči (VAD). Běží na audio vlákně, výsledky posílá na hlavní vlákno.
+/// Mikrofon + detekce řeči (VAD) s potlačením ozvěny. Během Atlasovy řeči hlídá, jestli mu Ondra neskočí
+/// do řeči (barge-in) – potlačení ozvěny zajistí, že Atlas neslyší sám sebe.
 final class MicCapture {
+    enum Mode { case off, listen, barge }
+
     let engine = AVAudioEngine()
     private var converter: AVAudioConverter?
     private let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
     private let lock = NSLock()
 
-    private var enabled = false
+    private var mode: Mode = .off
     private var noise: Float = 0.004
     private var speaking = false
     private var speech: [Float] = []
@@ -15,8 +18,12 @@ final class MicCapture {
     private var silentSamples = 0
     private var loudChunks = 0
 
+    /// Kolik ticha znamená konec věty (vzorky při 16 kHz).
+    var endSilence = 12_800      // 0,8 s
+
     var onLevel: (@MainActor (Float) -> Void)?
     var onSpeechStart: (@MainActor () -> Void)?
+    var onBargeIn: (@MainActor () -> Void)?
     var onUtterance: (@MainActor ([Float]) -> Void)?
 
     var isRunning: Bool { engine.isRunning }
@@ -24,13 +31,14 @@ final class MicCapture {
     func start() throws {
         if engine.isRunning { return }
         let input = engine.inputNode
+        try? input.setVoiceProcessingEnabled(true)            // potlačení ozvěny a hluku (jako při hovoru)
         let fmt = input.outputFormat(forBus: 0)
         guard fmt.sampleRate > 0, fmt.channelCount > 0 else {
             throw NSError(domain: "Atlas", code: 1, userInfo: [NSLocalizedDescriptionKey: "mikrofon není k dispozici"])
         }
         converter = AVAudioConverter(from: fmt, to: target)
         input.removeTap(onBus: 0)
-        input.installTap(onBus: 0, bufferSize: 4096, format: fmt) { [weak self] buf, _ in
+        input.installTap(onBus: 0, bufferSize: 2048, format: fmt) { [weak self] buf, _ in
             self?.handle(buf)
         }
         engine.prepare()
@@ -44,10 +52,9 @@ final class MicCapture {
         }
     }
 
-    /// Zapne/vypne hlídání řeči (během přemýšlení a mluvení Atlase je vypnuté, ať neslyší sám sebe).
-    func setListening(_ on: Bool) {
+    func setMode(_ m: Mode) {
         lock.lock()
-        enabled = on
+        mode = m
         speaking = false
         speech = []
         pre = []
@@ -85,29 +92,35 @@ final class MicCapture {
 
         lock.lock()
         defer { lock.unlock() }
-        guard enabled else { return }
-        let startAt = max(0.012, noise * 3.0)
+        guard mode != .off else { return }
+        let barge = mode == .barge
+        let startAt = barge ? max(0.035, noise * 6) : max(0.012, noise * 3)
         if !speaking {
             pre.append(contentsOf: s)
-            if pre.count > 8000 { pre.removeFirst(pre.count - 8000) }          // 0,5 s před začátkem řeči
+            if pre.count > 8000 { pre.removeFirst(pre.count - 8000) }
             if rms > startAt {
                 loudChunks += 1
             } else {
                 loudChunks = 0
-                noise = noise * 0.95 + rms * 0.05                             // přizpůsobí se hluku (auto, kancl)
+                if !barge { noise = noise * 0.95 + rms * 0.05 }
             }
-            if loudChunks >= 2 {
+            if loudChunks >= (barge ? 3 : 2) {
                 speaking = true
                 speech = pre
                 silentSamples = 0
-                Task { @MainActor [weak self] in self?.onSpeechStart?() }
+                if barge {
+                    mode = .listen
+                    Task { @MainActor [weak self] in self?.onBargeIn?() }
+                } else {
+                    Task { @MainActor [weak self] in self?.onSpeechStart?() }
+                }
             }
         } else {
             speech.append(contentsOf: s)
             if rms < max(0.008, noise * 2.0) { silentSamples += s.count } else { silentSamples = 0 }
-            if silentSamples >= 14_400 || speech.count >= 16_000 * 25 {        // 0,9 s ticha nebo 25 s
+            if silentSamples >= endSilence || speech.count >= 16_000 * 25 {
                 let utterance = speech
-                enabled = false
+                mode = .off
                 speaking = false
                 speech = []
                 pre = []
@@ -116,7 +129,7 @@ final class MicCapture {
                 if utterance.count > 16_000 / 3 {
                     Task { @MainActor [weak self] in self?.onUtterance?(utterance) }
                 } else {
-                    enabled = true                                            // jen ťuknutí/šum
+                    mode = .listen                      // jen ťuknutí / šum
                 }
             }
         }
