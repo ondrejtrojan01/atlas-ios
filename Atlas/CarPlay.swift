@@ -3,11 +3,14 @@ import UIKit
 
 /// Atlas v CarPlay: ťukneš na ikonu, Atlas začne poslouchat a jede, dokud neřekneš "konec jízdy".
 final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
+    /// Připojená obrazovka auta – přes ni se otevírá Waze rovnou v CarPlay (i se zamčeným telefonem).
+    static weak var carScene: CPTemplateApplicationScene?
     private var interfaceController: CPInterfaceController?
     private var voiceTemplate: CPVoiceControlTemplate?
 
     func templateApplicationScene(_ templateApplicationScene: CPTemplateApplicationScene,
                                   didConnect interfaceController: CPInterfaceController) {
+        Self.carScene = templateApplicationScene
         self.interfaceController = interfaceController
         let talk = CPListItem(text: "Mluvit s Atlasem", detailText: "Poslouchá, dokud neřekneš „konec jízdy“")
         talk.handler = { [weak self] _, completion in
@@ -28,6 +31,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     func templateApplicationScene(_ templateApplicationScene: CPTemplateApplicationScene,
                                   didDisconnect interfaceController: CPInterfaceController) {
         Task { @MainActor in AtlasEngine.shared.stopContinuous() }
+        Self.carScene = nil
         self.interfaceController = nil
         voiceTemplate = nil
     }

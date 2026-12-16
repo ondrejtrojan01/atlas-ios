@@ -340,7 +340,13 @@ final class AtlasEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
             break
         }
         if let url {
-            UIApplication.shared.open(url)
+            if akce == "navigace", let car = CarPlaySceneDelegate.carScene {
+                car.open(url, options: nil) { ok in      // Waze v CarPlay
+                    if !ok { Task { @MainActor in UIApplication.shared.open(url) } }
+                }
+            } else {
+                UIApplication.shared.open(url)
+            }
         } else if akce == "volat" || akce == "zprava" {
             error = "Číslo na \(r.komu ?? "toho člověka") jsem v kontaktech nenašel."
         }
