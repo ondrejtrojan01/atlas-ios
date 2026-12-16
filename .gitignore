@@ -1,0 +1,4 @@
+Atlas.xcodeproj/
+*.xcuserstate
+build/
+DerivedData/
