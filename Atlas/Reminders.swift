@@ -1,5 +1,6 @@
 import Foundation
 import UserNotifications
+import UIKit
 
 /// Kalendář z PC -> místní upozornění v iPhonu. Naplánují se dopředu, takže zazní, i když je appka
 /// zavřená nebo PC vypnuté. Připomínka ("řekni mi v 19:25…") přesně v čas, událost čtvrt hodiny předem.
@@ -8,6 +9,15 @@ final class ForegroundNotifications: NSObject, UNUserNotificationCenterDelegate 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         completionHandler([.banner, .sound, .list])
+    }
+
+    // ťuknutí na upozornění s akcí (navigace) -> otevřít Waze
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        if let s = response.notification.request.content.userInfo["url"] as? String, let url = URL(string: s) {
+            DispatchQueue.main.async { UIApplication.shared.open(url) }
+        }
+        completionHandler()
     }
 }
 
@@ -18,6 +28,17 @@ enum Reminders {
     static func requestPermission() {
         UNUserNotificationCenter.current().delegate = delegate
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+    }
+
+    static func notifyAction(url: URL, title: String, body: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        content.interruptionLevel = .timeSensitive
+        content.userInfo = ["url": url.absoluteString]
+        let req = UNNotificationRequest(identifier: "akce-\(UUID().uuidString)", content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(req)
     }
 
     static func sync() async {

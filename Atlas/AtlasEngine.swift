@@ -346,6 +346,13 @@ final class AtlasEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 car.open(url, options: nil) { ok in      // Waze v CarPlay
                     if !ok { Task { @MainActor in UIApplication.shared.open(url) } }
                 }
+            } else if UIApplication.shared.applicationState != .active {
+                // z pozadí (zamčený telefon) iOS jinou appku otevřít nedovolí -> upozornění, ťukneš a jede
+                UIApplication.shared.open(url) { ok in
+                    if !ok { Reminders.notifyAction(url: url, title: akce == "navigace" ? "Navigace" : "Atlas",
+                                                    body: akce == "navigace" ? "Ťukni a Waze vyrazí: \(r.cil ?? "")"
+                                                                             : "Ťukni a pokračuj: \(r.komu ?? "")") }
+                }
             } else {
                 UIApplication.shared.open(url)
             }
