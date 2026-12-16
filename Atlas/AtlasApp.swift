@@ -15,6 +15,10 @@ struct AtlasApp: App {
                 .tint(Theme.accent)
                 .onChange(of: scenePhase) { _, phase in
                     // Otevřeš appku -> rovnou poslouchá, stačí říct "Atlasi…"
+                    if phase == .active {
+                        Reminders.requestPermission()
+                        Task { await Reminders.sync() }
+                    }
                     if phase == .active, settings.autoListen, settings.configured, !engine.continuous,
                        engine.cameraQuestion == nil {
                         engine.startContinuous()

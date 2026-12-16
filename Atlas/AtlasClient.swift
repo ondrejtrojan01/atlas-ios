@@ -21,6 +21,7 @@ struct CalendarEvent: Decodable, Identifiable, Hashable {
     let s_kym: String?
     let kde: String?
     let poznamka: String?
+    let pripominka: Bool?
 }
 
 /// Jeden řádek streamované odpovědi z PC: "slysel", "audio" (jedna namluvená věta) nebo "konec" (akce).

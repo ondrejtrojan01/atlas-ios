@@ -295,6 +295,7 @@ final class AtlasEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private func finished() {
         player = nil
         unduck()
+        Task { await Reminders.sync() }        // co si Ondra právě nadiktoval, ať hned zazvoní v čas
         let r = pending
         pending = nil
         if let r, r.akce == "kamera" {
@@ -355,10 +356,13 @@ final class AtlasEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private func startPing() {
         pingTask = Task { [weak self] in
+            var n = 0
             while !Task.isCancelled {
                 if Settings.shared.configured {
                     let ok = await AtlasClient.ping()
                     self?.online = ok
+                    if ok && n % 6 == 0 { await Reminders.sync() }   // kalendář -> upozornění, cca každé 2 min
+                    n += 1
                 }
                 try? await Task.sleep(nanoseconds: 20_000_000_000)
             }
