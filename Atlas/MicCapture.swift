@@ -19,7 +19,7 @@ final class MicCapture {
     private var loudChunks = 0
 
     /// Kolik ticha znamená konec věty (vzorky při 16 kHz).
-    var endSilence = 12_800      // 0,8 s
+    var endSilence = 16_000      // 1 s – krátká pauza na nádech větu neutne
 
     var onLevel: (@MainActor (Float) -> Void)?
     var onSpeechStart: (@MainActor () -> Void)?
@@ -121,7 +121,7 @@ final class MicCapture {
         } else {
             speech.append(contentsOf: s)
             if rms < max(0.008, noise * 2.0) { silentSamples += s.count } else { silentSamples = 0 }
-            if silentSamples >= endSilence || speech.count >= 16_000 * 25 {
+            if silentSamples >= endSilence || speech.count >= 16_000 * 60 {
                 let utterance = speech
                 mode = .off
                 speaking = false
