@@ -35,9 +35,10 @@ targets:
         UIUserInterfaceStyle: Dark
         ITSAppUsesNonExemptEncryption: false
         NSMicrophoneUsageDescription: Atlas tě potřebuje slyšet, aby ti mohl odpovídat.
+        NSLocationWhenInUseUsageDescription: Atlas ví, kde jsi – najde parkoviště, benzínku nebo počasí tam, kde právě jsi.
         NSCameraUsageDescription: Atlas se podívá na věc, kterou mu ukážeš, a poradí ti s ní.
         NSLocalNetworkUsageDescription: Atlas se připojuje k tvému počítači.
-        UIBackgroundModes: [audio]
+        UIBackgroundModes: [audio, location]
         LSApplicationQueriesSchemes: [waze, comgooglemaps, tel, sms]
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true

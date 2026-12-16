@@ -66,6 +66,7 @@ final class AtlasEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func stop() {
+        LocationService.shared.stop()
         streamTask?.cancel()
         streamTask = nil
         audioQueue = []
@@ -91,6 +92,7 @@ final class AtlasEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
             do {
                 try activateSession()
                 try mic.start()
+                LocationService.shared.start()
                 listen()
             } catch {
                 self.error = "Mikrofon nejde spustit: \(error.localizedDescription)"
@@ -149,7 +151,7 @@ final class AtlasEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
             guard let self else { return }
             var spoken: [String] = []
             do {
-                for try await (line, raw) in try AtlasClient.streamVoice(wav: wav, mode: mode) {
+                for try await (line, raw) in try await AtlasClient.streamVoice(wav: wav, mode: mode) {
                     if Task.isCancelled { return }
                     self.online = true
                     switch line.typ {

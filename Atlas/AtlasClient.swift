@@ -73,13 +73,15 @@ enum AtlasClient {
     }
 
     static func send(wav: Data, mode: String) async throws -> AtlasReply {
-        let req = try request("/api/hlas?rezim=\(mode)", method: "POST", contentType: "audio/wav")
+        let loc = await LocationService.shared.query
+        let req = try request("/api/hlas?rezim=\(mode)\(loc)", method: "POST", contentType: "audio/wav")
         return try await run(req, body: wav, as: AtlasReply.self)
     }
 
     /// Pošle větu a průběžně vrací řádky odpovědi – Atlas začne mluvit, než domyslí zbytek.
-    static func streamVoice(wav: Data, mode: String) throws -> AsyncThrowingStream<(StreamLine, Data), Error> {
-        var req = try request("/api/hlas_stream?rezim=\(mode)", method: "POST", contentType: "audio/wav")
+    static func streamVoice(wav: Data, mode: String) async throws -> AsyncThrowingStream<(StreamLine, Data), Error> {
+        let loc = await LocationService.shared.query
+        var req = try request("/api/hlas_stream?rezim=\(mode)\(loc)", method: "POST", contentType: "audio/wav")
         req.httpBody = wav
         return AsyncThrowingStream { cont in
             let task = Task {
@@ -108,7 +110,8 @@ enum AtlasClient {
 
     static func photo(jpeg: Data, question: String) async throws -> AtlasReply {
         let q = question.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        let req = try request("/api/foto?otazka=\(q)", method: "POST", contentType: "image/jpeg")
+        let loc = await LocationService.shared.query
+        let req = try request("/api/foto?otazka=\(q)\(loc)", method: "POST", contentType: "image/jpeg")
         return try await run(req, body: jpeg, as: AtlasReply.self)
     }
 
