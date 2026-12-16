@@ -23,6 +23,11 @@ final class AtlasEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var player: AVAudioPlayer?
     private var pending: AtlasReply?
     private var pingTask: Task<Void, Never>?
+    private var streamTask: Task<Void, Never>?
+    private var audioQueue: [Data] = []
+    private var streamDone = true
+    private var streamFailed = false
+    private var ducked = false
 
     override init() {
         super.init()
@@ -61,6 +66,10 @@ final class AtlasEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func stop() {
+        streamTask?.cancel()
+        streamTask = nil
+        audioQueue = []
+        streamDone = true
         mic.setMode(.off)
         mic.stop()
         player?.stop()
@@ -109,6 +118,10 @@ final class AtlasEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     /// Ondra skočil Atlasovi do řeči: utnout a poslouchat.
     private func bargeIn() {
+        streamTask?.cancel()
+        streamTask = nil
+        audioQueue = []
+        streamDone = true
         player?.stop()
         player = nil
         unduck()
@@ -122,13 +135,71 @@ final class AtlasEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private func send(_ samples: [Float]) async {
         phase = .thinking
+        let wav = MicCapture.wav(samples)
+        let mode = continuous ? "jizda" : "normal"
+        if streamFailed {               // starší Atlas na PC bez streamu
+            await sendWhole(wav, mode)
+            return
+        }
+        audioQueue = []
+        pending = nil
+        streamDone = false
+        streamTask?.cancel()
+        streamTask = Task { [weak self] in
+            guard let self else { return }
+            var spoken: [String] = []
+            do {
+                for try await (line, raw) in try AtlasClient.streamVoice(wav: wav, mode: mode) {
+                    if Task.isCancelled { return }
+                    self.online = true
+                    switch line.typ {
+                    case "slysel":
+                        if let t = line.text, !t.isEmpty { self.heard = t }
+                    case "audio":
+                        if let t = line.text, !t.isEmpty {
+                            spoken.append(t)
+                            self.reply = spoken.joined(separator: " ")
+                        }
+                        if let b = line.data, let d = Data(base64Encoded: b), !d.isEmpty { self.enqueue(d) }
+                    case "konec":
+                        self.pending = try? JSONDecoder().decode(AtlasReply.self, from: raw)
+                        if spoken.isEmpty, let t = self.pending?.odpoved, !t.isEmpty { self.reply = t }
+                    default:
+                        break
+                    }
+                }
+                if Task.isCancelled { return }
+                self.streamDone = true
+                if self.player == nil && self.audioQueue.isEmpty { self.finished() }
+            } catch AtlasError.server(404) {
+                self.streamFailed = true
+                self.streamDone = true
+                await self.sendWhole(wav, mode)
+            } catch {
+                if Task.isCancelled { return }
+                self.streamDone = true
+                self.fail(error)
+            }
+        }
+    }
+
+    private func sendWhole(_ wav: Data, _ mode: String) async {
         do {
-            let r = try await AtlasClient.send(wav: MicCapture.wav(samples), mode: continuous ? "jizda" : "normal")
+            let r = try await AtlasClient.send(wav: wav, mode: mode)
             online = true
             if let h = r.slysel, !h.isEmpty { heard = h }
             respond(r)
         } catch {
             fail(error)
+        }
+    }
+
+    /// Další namluvená věta: hned hrát, nebo zařadit za tu, co zrovna hraje.
+    private func enqueue(_ data: Data) {
+        if player == nil {
+            play(data)
+        } else {
+            audioQueue.append(data)
         }
     }
 
@@ -153,6 +224,7 @@ final class AtlasEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private func respond(_ r: AtlasReply) {
+        streamDone = true
         pending = r
         if let t = r.odpoved, !t.isEmpty { reply = t }
         if let a = r.audio, let data = Data(base64Encoded: a), !data.isEmpty {
@@ -181,24 +253,42 @@ final class AtlasEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
             let p = try AVAudioPlayer(data: data)
             p.delegate = self
             player = p
-            try? activateSession(duck: true)     // ztlumit hudbu, dokud mluví
-            phase = .speaking
-            if !mic.isRunning { try? mic.start() }
-            mic.setMode(.barge)                 // dá se mu skočit do řeči
+            if !ducked {
+                try? activateSession(duck: true) // ztlumit hudbu, dokud mluví
+                ducked = true
+            }
+            if phase != .speaking {
+                phase = .speaking
+                if !mic.isRunning { try? mic.start() }
+                mic.setMode(.barge)             // dá se mu skočit do řeči
+            }
             p.play()
         } catch {
-            finished()
+            player = nil
+            if !audioQueue.isEmpty {
+                play(audioQueue.removeFirst())
+            } else if streamDone {
+                finished()
+            }
         }
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor in
             guard self.player === player else { return }
-            self.finished()
+            self.player = nil
+            if !self.audioQueue.isEmpty {
+                self.play(self.audioQueue.removeFirst())
+            } else if self.streamDone {
+                self.finished()
+            }                                   // jinak se další věta ještě namlouvá – počkat
+
         }
     }
 
     private func unduck() {
+        guard ducked else { return }
+        ducked = false
         try? activateSession(duck: false)
     }
 

@@ -23,6 +23,13 @@ struct CalendarEvent: Decodable, Identifiable, Hashable {
     let poznamka: String?
 }
 
+/// Jeden řádek streamované odpovědi z PC: "slysel", "audio" (jedna namluvená věta) nebo "konec" (akce).
+struct StreamLine: Decodable {
+    let typ: String
+    let text: String?
+    let data: String?
+}
+
 private struct CalendarResponse: Decodable { let udalosti: [CalendarEvent] }
 
 enum AtlasError: LocalizedError {
@@ -67,6 +74,35 @@ enum AtlasClient {
     static func send(wav: Data, mode: String) async throws -> AtlasReply {
         let req = try request("/api/hlas?rezim=\(mode)", method: "POST", contentType: "audio/wav")
         return try await run(req, body: wav, as: AtlasReply.self)
+    }
+
+    /// Pošle větu a průběžně vrací řádky odpovědi – Atlas začne mluvit, než domyslí zbytek.
+    static func streamVoice(wav: Data, mode: String) throws -> AsyncThrowingStream<(StreamLine, Data), Error> {
+        var req = try request("/api/hlas_stream?rezim=\(mode)", method: "POST", contentType: "audio/wav")
+        req.httpBody = wav
+        return AsyncThrowingStream { cont in
+            let task = Task {
+                do {
+                    let (bytes, resp) = try await URLSession.shared.bytes(for: req)
+                    let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                    if code == 403 { throw AtlasError.badKey }
+                    guard code == 200 else { throw AtlasError.server(code) }
+                    for try await line in bytes.lines {
+                        guard let raw = line.data(using: .utf8),
+                              let item = try? JSONDecoder().decode(StreamLine.self, from: raw) else { continue }
+                        cont.yield((item, raw))
+                    }
+                    cont.finish()
+                } catch let e as AtlasError {
+                    cont.finish(throwing: e)
+                } catch is CancellationError {
+                    cont.finish()
+                } catch {
+                    cont.finish(throwing: Task.isCancelled ? CancellationError() : AtlasError.offline(error.localizedDescription))
+                }
+            }
+            cont.onTermination = { _ in task.cancel() }
+        }
     }
 
     static func photo(jpeg: Data, question: String) async throws -> AtlasReply {
