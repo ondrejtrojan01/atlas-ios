@@ -35,14 +35,14 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private func startVoice() {
         // živá koule jako v telefonu: CarPlay pustí jen obrázky, tak je to předkreslená animace
         func orb(_ state: String, _ duration: Double) -> UIImage? {
-            let frames = (0..<24).compactMap { UIImage(named: String(format: "orb_%@_%02d", state, $0)) }
+            let frames = (0..<36).compactMap { UIImage(named: String(format: "orb_%@_%02d", state, $0)) }
             return frames.isEmpty ? UIImage(systemName: "waveform") : UIImage.animatedImage(with: frames, duration: duration)
         }
-        let image = orb("listening", 2.4)
+        let image = orb("listening", 6)
         let states = [
             CPVoiceControlState(identifier: "listening", titleVariants: ["Poslouchám", "Atlas poslouchá"], image: image, repeats: true),
-            CPVoiceControlState(identifier: "thinking", titleVariants: ["Přemýšlím"], image: orb("thinking", 1.2), repeats: true),
-            CPVoiceControlState(identifier: "speaking", titleVariants: ["Mluvím"], image: orb("speaking", 1.6), repeats: true),
+            CPVoiceControlState(identifier: "thinking", titleVariants: ["Přemýšlím"], image: orb("thinking", 2.5), repeats: true),
+            CPVoiceControlState(identifier: "speaking", titleVariants: ["Mluvím"], image: orb("speaking", 4), repeats: true),
         ]
         let template = CPVoiceControlTemplate(voiceControlStates: states)
         voiceTemplate = template

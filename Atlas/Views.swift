@@ -155,11 +155,11 @@ struct TalkView: View {
 
 func phaseColor(_ p: AtlasEngine.Phase) -> Color {
     switch p {
-    case .off: return Color(red: 0.42, green: 0.36, blue: 0.70)
-    case .listening: return Theme.accent
-    case .hearing: return Theme.accent2
-    case .thinking: return Color(red: 0.86, green: 0.36, blue: 1.0)
-    case .speaking: return Color(red: 0.78, green: 0.62, blue: 1.0)
+    case .off: return Color(red: 0.45, green: 0.45, blue: 0.75)
+    case .listening: return Color(red: 0.30, green: 0.78, blue: 1.0)
+    case .hearing: return Color(red: 0.42, green: 0.90, blue: 1.0)
+    case .thinking: return Color(red: 0.66, green: 0.45, blue: 1.0)
+    case .speaking: return Color(red: 0.85, green: 0.50, blue: 1.0)
     }
 }
 
@@ -230,46 +230,81 @@ struct OrbView: View {
         }
     }
 
+    /// "HUD" Atlase: světelné jádro, radiální ekvalizér reagující na hlas, rotující segmenty a obíhající bod.
     static func draw(ctx: GraphicsContext, size: CGSize, t: Double, phase: AtlasEngine.Phase, level: Double) {
-        let color = phaseColor(phase)
+        let col = phaseColor(phase)
+        let S = Double(min(size.width, size.height))
         let c = CGPoint(x: size.width / 2, y: size.height / 2)
-        let r = Double(min(size.width, size.height)) * 0.30
-        let live = (phase == .hearing || phase == .listening) ? level : 0
-        var amp = live * r * 0.22 + r * 0.015
-        if phase == .speaking { amp += r * (0.05 + 0.04 * sin(t * 6)) }
-        if phase == .thinking { amp += r * 0.05 }
-        let speed: Double = phase == .thinking ? 2.6 : (phase == .off ? 0.4 : 1.1)
-
-        let glowRect = CGRect(x: c.x - CGFloat(r * 1.7), y: c.y - CGFloat(r * 1.7),
-                              width: CGFloat(r * 3.4), height: CGFloat(r * 3.4))
-        ctx.fill(Path(ellipseIn: glowRect),
-                 with: .radialGradient(Gradient(colors: [color.opacity(0.38), color.opacity(0)]),
-                                       center: c, startRadius: 0, endRadius: CGFloat(r * 1.7)))
-
-        for i in 0..<3 {
-            let fi = Double(i)
-            var path = Path()
-            let steps = 140
-            for k in 0...steps {
-                let a = Double(k) / Double(steps) * 2 * Double.pi
-                let w1 = sin(a * 3 + t * speed * (1 + fi * 0.35) + fi * 1.7)
-                let w2 = sin(a * 5 - t * speed * 0.8 + fi)
-                let rr = r * (1.08 + fi * 0.09) + (w1 + 0.45 * w2) * amp * (1 + fi * 0.3)
-                let p = CGPoint(x: c.x + CGFloat(cos(a) * rr), y: c.y + CGFloat(sin(a) * rr))
-                if k == 0 { path.move(to: p) } else { path.addLine(to: p) }
-            }
-            path.closeSubpath()
-            ctx.stroke(path, with: .color(color.opacity(0.6 - fi * 0.17)), lineWidth: CGFloat(2.2 - fi * 0.5))
+        let R = S * 0.42
+        func circle(_ r: Double) -> Path {
+            Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
         }
+        func arc(_ r: Double, _ a0: Double, _ a1: Double) -> Path {
+            var p = Path()
+            p.addArc(center: c, radius: r, startAngle: .radians(a0), endAngle: .radians(a1), clockwise: false)
+            return p
+        }
+        let spd: Double
+        switch phase {
+        case .off: spd = 0.15
+        case .listening, .hearing: spd = 0.4
+        case .thinking: spd = 1.6
+        case .speaking: spd = 0.8
+        }
+        let lvl = (phase == .listening || phase == .hearing) ? min(1, level * 1.4) : 0
+        let speakLvl = phase == .speaking ? 0.35 + 0.25 * sin(t * 7) * sin(t * 3.1) : 0
 
-        let breathe = 1 + 0.015 * sin(t * 1.4) + live * 0.08
-        let cr = r * 0.95 * breathe
-        let core = CGRect(x: c.x - CGFloat(cr), y: c.y - CGFloat(cr), width: CGFloat(cr * 2), height: CGFloat(cr * 2))
-        let hl = CGPoint(x: c.x - CGFloat(cr * 0.35), y: c.y - CGFloat(cr * 0.4))
-        ctx.fill(Path(ellipseIn: core),
-                 with: .radialGradient(Gradient(colors: [Color.white.opacity(0.95), color,
-                                                         Color(red: 0.10, green: 0.06, blue: 0.26)]),
-                                       center: hl, startRadius: 1, endRadius: CGFloat(cr * 1.55)))
+        // záře
+        ctx.fill(circle(R * 1.2), with: .radialGradient(Gradient(colors: [col.opacity(0.22), col.opacity(0)]),
+                                                        center: c, startRadius: 0, endRadius: R * 1.2))
+        // vnější tenký kruh s obíhajícím bodem
+        ctx.stroke(circle(R * 0.97), with: .color(col.opacity(0.25)), lineWidth: S * 0.003)
+        let a = t * spd * 0.7
+        for k in 0..<3 {
+            let aa = a - Double(k) * 0.06
+            let r = S * (0.009 - Double(k) * 0.002)
+            let p = CGPoint(x: c.x + cos(aa) * R * 0.97, y: c.y + sin(aa) * R * 0.97)
+            ctx.fill(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r)),
+                     with: .color(.white.opacity([0.9, 0.45, 0.22][k])))
+        }
+        // rotující segmenty
+        let thick = StrokeStyle(lineWidth: S * 0.008, lineCap: .round)
+        for i in 0..<3 {
+            let st = t * spd + Double(i) * 2 * .pi / 3
+            ctx.stroke(arc(R * 0.82, st, st + 62 * .pi / 180), with: .color(col.opacity(0.85)), style: thick)
+        }
+        let thin = StrokeStyle(lineWidth: S * 0.004, lineCap: .round)
+        for i in 0..<4 {
+            let st = -t * spd * 0.6 + Double(i) * .pi / 2
+            ctx.stroke(arc(R * 0.74, st, st + 40 * .pi / 180), with: .color(col.opacity(0.45)), style: thin)
+        }
+        // radiální ekvalizér
+        let n = 72
+        let base = R * 0.56
+        let tick = StrokeStyle(lineWidth: S * 0.0045, lineCap: .round)
+        for k in 0..<n {
+            let ang = Double(k) / Double(n) * 2 * .pi
+            var h: Double
+            switch phase {
+            case .off: h = 0.02
+            case .thinking: h = 0.03 + 0.05 * max(0, sin(ang * 2 - t * 4))
+            default:
+                let wob = 0.5 + 0.5 * sin(ang * 5 + t * 3) * sin(ang * 3 - t * 2)
+                h = 0.02 + (0.12 * lvl + 0.10 * speakLvl + 0.02) * wob
+            }
+            let L = R * h * 1.6
+            var p = Path()
+            p.move(to: CGPoint(x: c.x + cos(ang) * base, y: c.y + sin(ang) * base))
+            p.addLine(to: CGPoint(x: c.x + cos(ang) * (base + L), y: c.y + sin(ang) * (base + L)))
+            ctx.stroke(p, with: .color(col.opacity(0.55 + 0.4 * min(1, h * 8))), style: tick)
+        }
+        // jádro
+        let cr = R * 0.30 * (1 + 0.04 * sin(t * 2) + 0.12 * lvl + 0.08 * speakLvl)
+        ctx.fill(circle(cr * 2.2), with: .radialGradient(Gradient(colors: [col.opacity(0.55), col.opacity(0)]),
+                                                         center: c, startRadius: 0, endRadius: cr * 2.2))
+        ctx.fill(circle(cr), with: .radialGradient(
+            Gradient(colors: [.white, col.opacity(0.95), col.opacity(0.55)]),
+            center: CGPoint(x: c.x - cr * 0.25, y: c.y - cr * 0.3), startRadius: 0, endRadius: cr * 1.1))
     }
 }
 
