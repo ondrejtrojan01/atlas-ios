@@ -462,9 +462,12 @@ struct SettingsView: View {
                     if let ping { Text(ping).foregroundStyle(Theme.muted) }
                     Button("Připojit znovu (jiný odkaz)", role: .destructive) { settings.token = "" }
                 }
+                Section("Poslouchání") {
+                    Toggle("Poslouchat hned po otevření", isOn: $settings.autoListen)
+                }
                 Section("Jak Atlase pouštět") {
                     Text("Tlačítko Akce nebo dvojí ťuknutí na záda: Nastavení → Tlačítko Akce / Zpřístupnění → Klepnutí na zadní stranu → zkratka „Poslouchej v Atlasu“.")
-                    Text("V autě: ťukni na Atlase v CarPlay. Poslouchá, dokud neřekneš „konec jízdy“.")
+                    Text("V autě úplně bez rukou: Zkratky → Automatizace → CarPlay → Připojí se → Spustit okamžitě → akce „Poslouchej (Atlas)“.")
                     Text("Do řeči mu můžeš kdykoli skočit – stačí začít mluvit.")
                 }
                 .font(.callout)

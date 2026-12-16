@@ -4,6 +4,7 @@ import SwiftUI
 struct AtlasApp: App {
     @StateObject private var settings = Settings.shared
     @StateObject private var engine = AtlasEngine.shared
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -12,6 +13,13 @@ struct AtlasApp: App {
                 .environmentObject(engine)
                 .preferredColorScheme(.dark)
                 .tint(Theme.accent)
+                .onChange(of: scenePhase) { _, phase in
+                    // Otevřeš appku -> rovnou poslouchá, stačí říct "Atlasi…"
+                    if phase == .active, settings.autoListen, settings.configured, !engine.continuous,
+                       engine.cameraQuestion == nil {
+                        engine.startContinuous()
+                    }
+                }
         }
     }
 }

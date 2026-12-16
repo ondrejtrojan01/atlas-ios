@@ -11,7 +11,12 @@ final class Settings: ObservableObject {
         didSet { UserDefaults.standard.set(token, forKey: "token") }
     }
 
+    @Published var autoListen: Bool {
+        didSet { UserDefaults.standard.set(autoListen, forKey: "autoListen") }
+    }
+
     private init() {
+        autoListen = UserDefaults.standard.object(forKey: "autoListen") as? Bool ?? true
         baseURL = UserDefaults.standard.string(forKey: "baseURL") ?? "http://vesmirnastanice:8766"
         token = UserDefaults.standard.string(forKey: "token") ?? ""
     }
